@@ -52,6 +52,28 @@ QTY_DECIMALS = 2
 SIGNAL_THRESHOLD = 0.004
 
 
+def _urlopen_retry(req, timeout=30):
+    """Retry transient connection drops (not HTTP errors / 429)."""
+    last = None
+    for attempt in range(3):
+        try:
+            with urlopen(req, timeout=timeout) as resp:
+                body = resp.read()
+                if resp.headers.get('Content-Encoding') == 'gzip':
+                    import gzip as _gz
+                    body = _gz.decompress(body)
+            import io as _io
+            return _io.BytesIO(body)
+        except HTTPError:
+            raise
+        except Exception as exc:
+            if getattr(exc, 'code', None) == 429:
+                raise
+            last = exc
+            time.sleep(2 * (attempt + 1))
+    raise last
+
+
 def required_env(*names: str) -> str:
     for name in names:
         val = os.environ.get(name, "").strip()
@@ -69,14 +91,14 @@ def api_json(base_url: str, api_key: str, path: str, payload: dict[str, Any] | N
         data=data,
         method=method,
         headers={
-            "Accept": "application/json",
+            "Accept": "application/json", "Accept-Encoding": "gzip",
             "User-Agent": USER_AGENT,
             "Content-Type": "application/json",
             "Authorization": f"Bearer {api_key}",
         },
     )
     try:
-        with urlopen(req, timeout=30) as resp:
+        with _urlopen_retry(req, timeout=30) as resp:
             return json.loads(resp.read().decode("utf-8"))
     except HTTPError as exc:
         body = exc.read().decode("utf-8", errors="replace")
@@ -85,8 +107,8 @@ def api_json(base_url: str, api_key: str, path: str, payload: dict[str, Any] | N
 
 def fetch_json(url: str, payload: Any = None) -> Any:
     data = None if payload is None else json.dumps(payload).encode("utf-8")
-    headers = {"Accept": "application/json", "Content-Type": "application/json", "User-Agent": USER_AGENT}
-    with urlopen(Request(url, data=data, headers=headers), timeout=15) as resp:
+    headers = {"Accept": "application/json", "Accept-Encoding": "gzip", "Accept-Encoding": "gzip", "Content-Type": "application/json", "User-Agent": USER_AGENT}
+    with _urlopen_retry(Request(url, data=data, headers=headers), timeout=15) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 
